@@ -385,6 +385,37 @@ Simulation: `scripts/lossless_96k_sim.py`. 96 kHz / 24-bit, stereo, 1 ms blocks,
   - **20-bit:** −17 %, still ~120 dB dynamic range, above most ADCs' real performance.
   - A low-delay lossy codec such as LC3plus HR.
 
+## 11. Can FLAC be encoded in real time on the transmitter?
+
+**Yes, easily.** The CPU figures below are estimates, not measured on the C5.
+
+| FLAC mode | Work per sample | Load at 96 kHz stereo (192 k samples/s), C5 at 240 MHz |
+|---|---|---|
+| Fixed predictors (orders 0–4, best per block, as `flac -0`/`-2`) | ~20–50 cycles | **~2–4 %** |
+| LPC order 8 (autocorrelation + Levinson per block) | ~80–120 cycles | ~6–10 % |
+| High-order exhaustive search (`-8`) | hundreds of cycles | 20–40 %, not worthwhile |
+
+- **10–30× cheaper than Opus**, whose lowest setting already needs ~85 % of an ESP32 core at 48 kHz.
+- Fixed predictors have near-constant work per block, so the timing is predictable.
+- Decoding 8 streams in the hub is a small load on the P4.
+
+**Latency**
+- FLAC has no look-ahead, so its only delay is the block it encodes.
+- The default 4096-sample block is 43 ms at 96 kHz. The format allows blocks down to **16 samples**, so **1 ms blocks (96 samples)** are valid: latency ≈ 1 ms block + ~0.05 ms encode.
+
+**Small-block overhead**
+- Each frame carries ~10–20 bytes of header and CRC. LPC adds ~15 bytes of coefficients per channel at order 8.
+- At 1 ms that is **5–10 %** of a ~500-byte frame.
+- **Fixed predictors carry no coefficients**, so they are the right choice here. The section 10 simulation used them: 1.08–1.24×.
+- FLAC falls back to storing raw samples when prediction doesn't help, so the **worst case ≈ raw + ~2 %**. The rate is bounded.
+
+**Implementation**
+- **Recommended:** a minimal custom encoder (fixed predictors, Rice coding, mid/side, 1 ms frames). A few hundred lines of C, with deterministic timing and valid FLAC output.
+- libFLAC also compiles on ESP-IDF, but it is heavier than needed.
+- Bonus: FLAC is mandatory in Sendspin `source@v1`, so the same encoder can feed Music Assistant.
+
+**Caveat:** the radio links must still be sized for uncompressed audio. FLAC only gives statistical headroom: 5–15 % on full-band content, ~1.3–1.6× on typical music. It does not reduce the number of channels or radios.
+
 ### Sources
 - Sendspin spec: https://github.com/Sendspin/spec (`roles/source/v1.md`, `roles/player/v1.md`)
 - ESPHome Sendspin component: https://esphome.io/components/sendspin/
